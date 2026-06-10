@@ -19,6 +19,7 @@ const KEYS = {
   USER: "@lamahu:user",
   AUTH: "@lamahu:auth",
   PHONE: "@lamahu:phone",
+  ACCOUNTS: "@lamahu:accounts",
 } as const;
 
 // ── Default State ─────────────────────────────────────
@@ -30,12 +31,19 @@ const DEFAULT_STATE: AuthState = {
 };
 
 // ── Context Types ─────────────────────────────────────
+interface StoredAccount {
+  identity: string;
+  password: string;
+  userProfile: UserProfile | null;
+}
+
 interface UserStoreContext {
   state: AuthState;
   isLoading: boolean;
   // Auth
   setPhone: (phone: string) => void;
-  login: (phone: string) => Promise<void>;
+  login: (identity: string, password?: string) => Promise<boolean>;
+  register: (identity: string, password: string) => Promise<boolean>;
   logout: () => Promise<boolean>;
   // Profile
   saveProfile: (
@@ -52,24 +60,28 @@ const UserStoreCtx = createContext<UserStoreContext | null>(null);
 // ── Provider ──────────────────────────────────────────
 export function UserStoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(DEFAULT_STATE);
+  const [accounts, setAccounts] = useState<StoredAccount[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Load persisted state on boot
   useEffect(() => {
     (async () => {
       try {
-        const [authRaw, userRaw] = await Promise.all([
+        const [authRaw, userRaw, accountsRaw] = await Promise.all([
           AsyncStorage.getItem(KEYS.AUTH),
           AsyncStorage.getItem(KEYS.USER),
+          AsyncStorage.getItem(KEYS.ACCOUNTS),
         ]);
         const auth = authRaw ? JSON.parse(authRaw) : {};
         const user = userRaw ? JSON.parse(userRaw) : null;
+        const loadedAccounts = accountsRaw ? JSON.parse(accountsRaw) : [];
         setState({
           isLoggedIn: !!auth.isLoggedIn,
           isProfileComplete: !!auth.isProfileComplete,
           phoneNumber: auth.phoneNumber || "",
           user,
         });
+        setAccounts(loadedAccounts);
       } catch {
         // ignore parse errors, start fresh
       } finally {
@@ -97,28 +109,40 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
     [state],
   );
 
+  const persistAccounts = useCallback(async (nextAccounts: StoredAccount[]) => {
+    setAccounts(nextAccounts);
+    await AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(nextAccounts));
+  }, []);
+
   const setPhone = useCallback((phone: string) => {
     setState((s) => ({ ...s, phoneNumber: phone }));
   }, []);
 
   const login = useCallback(
-    async (phone: string) => {
+    async (identity: string, password?: string): Promise<boolean> => {
+      const normalized = identity.trim();
+      const account = accounts.find((a) => a.identity === normalized);
+
+      if (!account) {
+        return false;
+      }
+
+      if (password !== undefined) {
+        if (account.password !== password) return false;
+      }
+
+      const user = account.userProfile;
       const next: AuthState = {
-        ...state,
         isLoggedIn: true,
-        phoneNumber: phone,
+        isProfileComplete: !!user?.isProfileComplete,
+        phoneNumber: normalized,
+        user,
       };
       setState(next);
-      await AsyncStorage.setItem(
-        KEYS.AUTH,
-        JSON.stringify({
-          isLoggedIn: true,
-          isProfileComplete: state.isProfileComplete,
-          phoneNumber: phone,
-        }),
-      );
+      await persist(next, user ?? null);
+      return true;
     },
-    [state],
+    [accounts, persist],
   );
 
   const logout = useCallback(async (): Promise<boolean> => {
@@ -162,6 +186,13 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
       };
       const next = { ...state, isProfileComplete: true, user };
       setState(next);
+
+      const updatedAccounts = accounts.map((account) =>
+        account.identity === state.phoneNumber
+          ? { ...account, userProfile: user }
+          : account,
+      );
+
       await Promise.all([
         AsyncStorage.setItem(KEYS.USER, JSON.stringify(user)),
         AsyncStorage.setItem(
@@ -172,9 +203,11 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
             phoneNumber: state.phoneNumber,
           }),
         ),
+        AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(updatedAccounts)),
       ]);
+      setAccounts(updatedAccounts);
     },
-    [state],
+    [accounts, state],
   );
 
   const updateProfile = useCallback(
@@ -182,9 +215,56 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
       if (!state.user) return;
       const updated = { ...state.user, ...updates };
       setState((s) => ({ ...s, user: updated }));
-      await AsyncStorage.setItem(KEYS.USER, JSON.stringify(updated));
+      const updatedAccounts = accounts.map((account) =>
+        account.identity === state.phoneNumber
+          ? { ...account, userProfile: updated }
+          : account,
+      );
+      await Promise.all([
+        AsyncStorage.setItem(KEYS.USER, JSON.stringify(updated)),
+        AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(updatedAccounts)),
+      ]);
+      setAccounts(updatedAccounts);
     },
-    [state],
+    [accounts, state],
+  );
+
+  const register = useCallback(
+    async (identity: string, password: string): Promise<boolean> => {
+      const normalized = identity.trim();
+      if (!normalized || !password.trim()) return false;
+      const exists = accounts.some((account) => account.identity === normalized);
+      if (exists) return false;
+
+      const nextAccount: StoredAccount = {
+        identity: normalized,
+        password,
+        userProfile: null,
+      };
+      const nextAccounts = [...accounts, nextAccount];
+      const nextState: AuthState = {
+        isLoggedIn: true,
+        isProfileComplete: false,
+        phoneNumber: normalized,
+        user: null,
+      };
+      setState(nextState);
+
+      await Promise.all([
+        AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(nextAccounts)),
+        AsyncStorage.setItem(
+          KEYS.AUTH,
+          JSON.stringify({
+            isLoggedIn: true,
+            isProfileComplete: false,
+            phoneNumber: normalized,
+          }),
+        ),
+      ]);
+      setAccounts(nextAccounts);
+      return true;
+    },
+    [accounts],
   );
 
   const loginAsAdmin = useCallback(
@@ -236,6 +316,7 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         setPhone,
         login,
+        register,
         logout,
         saveProfile,
         updateProfile,

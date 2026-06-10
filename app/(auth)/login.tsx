@@ -6,7 +6,7 @@ import { useUserStore } from "@/store/useUserStore";
 import { isValidIndonesianPhone } from "@/utils/whatsapp";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Animated,
   KeyboardAvoidingView,
@@ -79,12 +79,20 @@ export default function LoginScreen() {
     }
 
     setError("");
-    await login(identity.trim());
-    router.replace("/(onboarding)/profil");
+    const success = await login(identity.trim(), password.trim());
+    if (!success) {
+      setError("Email/HP atau kata sandi salah");
+      return;
+    }
+    router.replace("/(tabs)");
   };
 
   const handleAdminLogin = () => {
     router.push("/(auth)/admin-login" as any);
+  };
+
+  const handleRegister = () => {
+    router.push("/(auth)/register");
   };
 
   return (
@@ -145,12 +153,12 @@ export default function LoginScreen() {
           ]}
         >
           <View style={styles.cardHeader}>
-            <Text style={styles.cardTitle}>Masuk Dengan Akun Anda</Text>
+            <Text style={styles.cardTitle}>Halaman Masuk</Text>
           </View>
 
           <Input
             label="Email / Nomor HP"
-            placeholder="contoh@mail.com atau 081234567890"
+            placeholder="Email atau nomor HP"
             value={identity}
             onChangeText={(text) => {
               setIdentity(text);
@@ -188,6 +196,10 @@ export default function LoginScreen() {
             iconPosition="right"
             style={styles.loginButton}
           />
+
+          <Text style={styles.noteText}>
+            Belum punya akun? <Text style={styles.linkText} onPress={handleRegister}>Registrasi terlebih dahulu</Text>
+          </Text>
         </Animated.View>
 
         <Animated.View
@@ -328,6 +340,10 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: "center",
     fontFamily: Typography.fontFamily.regular,
+  },
+  linkText: {
+    color: Colors.light.primary,
+    fontFamily: Typography.fontFamily.semiBold,
   },
   footer: {
     alignItems: "center",
