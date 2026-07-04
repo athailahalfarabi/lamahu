@@ -4,7 +4,20 @@
 // ═══════════════════════════════════════════════════════
 
 import type { AuthState, UserProfile } from "@/types";
-import { logoutUser as firebaseLogoutUser } from "@/utils/firebaseAuth";
+import {
+    logoutUser as firebaseLogoutUser,
+    getCurrentUser,
+    loginWithEmail,
+    registerWithEmail,
+} from "@/utils/firebaseAuth";
+import {
+    getAccountByIdentity,
+    getUserProfile,
+    saveAccount,
+    saveUserProfile,
+    updateAccount,
+    updateUserProfile,
+} from "@/utils/firestoreQueries";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, {
     createContext,
@@ -121,7 +134,53 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(
     async (identity: string, password?: string): Promise<boolean> => {
       const normalized = identity.trim();
-      const account = accounts.find((a) => a.identity === normalized);
+      const isEmail = normalized.includes("@");
+
+      if (isEmail) {
+        if (!password) return false;
+        const authResult = await loginWithEmail(normalized, password);
+        if (!authResult.success) {
+          return false;
+        }
+
+        const firebaseUser = getCurrentUser();
+        if (!firebaseUser) return false;
+
+        const profile = await getUserProfile(firebaseUser.uid);
+        const next: AuthState = {
+          isLoggedIn: true,
+          isProfileComplete: !!profile?.isProfileComplete,
+          phoneNumber: normalized,
+          user:
+            profile ?? {
+              id: firebaseUser.uid,
+              nama: "",
+              nomorWA: "",
+              asalDaerah: "",
+              isProfileComplete: false,
+              createdAt: new Date().toISOString(),
+            },
+        };
+
+        setState(next);
+        await persist(next, next.user);
+        return true;
+      }
+
+      const localAccount = accounts.find((a) => a.identity === normalized);
+      let account = localAccount;
+      if (!account) {
+        const remoteAccount = await getAccountByIdentity(normalized);
+        if (remoteAccount) {
+          account = {
+            identity: remoteAccount.identity,
+            password: remoteAccount.password,
+            userProfile: remoteAccount.userProfile,
+          };
+          const accountToAppend = account;
+          setAccounts((prev) => [...prev, accountToAppend]);
+        }
+      }
 
       if (!account) {
         return false;
@@ -131,18 +190,20 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
         if (account.password !== password) return false;
       }
 
-      const user = account.userProfile;
       const next: AuthState = {
         isLoggedIn: true,
-        isProfileComplete: !!user?.isProfileComplete,
+        isProfileComplete: !!account.userProfile?.isProfileComplete,
         phoneNumber: normalized,
-        user,
+        user: account.userProfile,
       };
       setState(next);
-      await persist(next, user ?? null);
+      if (!localAccount && account) {
+        await persistAccounts([...accounts, account]);
+      }
+      await persist(next, account.userProfile ?? null);
       return true;
     },
-    [accounts, persist],
+    [accounts, persist, persistAccounts],
   );
 
   const logout = useCallback(async (): Promise<boolean> => {
@@ -178,22 +239,18 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
     async (
       profile: Omit<UserProfile, "id" | "isProfileComplete" | "createdAt">,
     ) => {
+      const userId = state.user?.id || `user_${Date.now()}`;
       const user: UserProfile = {
         ...profile,
-        id: `user_${Date.now()}`,
+        id: userId,
         isProfileComplete: true,
-        createdAt: new Date().toISOString(),
+        createdAt: state.user?.createdAt || new Date().toISOString(),
       };
       const next = { ...state, isProfileComplete: true, user };
       setState(next);
 
-      const updatedAccounts = accounts.map((account) =>
-        account.identity === state.phoneNumber
-          ? { ...account, userProfile: user }
-          : account,
-      );
-
-      await Promise.all([
+      const isPhoneAccount = state.user?.id?.startsWith("account_");
+      const storageTasks: Promise<void>[] = [
         AsyncStorage.setItem(KEYS.USER, JSON.stringify(user)),
         AsyncStorage.setItem(
           KEYS.AUTH,
@@ -203,11 +260,26 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
             phoneNumber: state.phoneNumber,
           }),
         ),
-        AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(updatedAccounts)),
-      ]);
-      setAccounts(updatedAccounts);
+      ];
+
+      if (isPhoneAccount) {
+        const updatedAccounts = accounts.map((account) =>
+          account.identity === state.phoneNumber
+            ? { ...account, userProfile: user }
+            : account,
+        );
+        storageTasks.push(
+          AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(updatedAccounts)),
+        );
+        setAccounts(updatedAccounts);
+        await updateAccount(userId, { userProfile: user });
+      } else {
+        await saveUserProfile(userId, user);
+      }
+
+      await Promise.all(storageTasks);
     },
-    [accounts, state],
+    [accounts, saveUserProfile, state],
   );
 
   const updateProfile = useCallback(
@@ -215,16 +287,26 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
       if (!state.user) return;
       const updated = { ...state.user, ...updates };
       setState((s) => ({ ...s, user: updated }));
-      const updatedAccounts = accounts.map((account) =>
-        account.identity === state.phoneNumber
-          ? { ...account, userProfile: updated }
-          : account,
-      );
-      await Promise.all([
-        AsyncStorage.setItem(KEYS.USER, JSON.stringify(updated)),
-        AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(updatedAccounts)),
-      ]);
-      setAccounts(updatedAccounts);
+      const isPhoneAccount = state.user?.id.startsWith("account_");
+
+      if (isPhoneAccount) {
+        const updatedAccounts = accounts.map((account) =>
+          account.identity === state.phoneNumber
+            ? { ...account, userProfile: updated }
+            : account,
+        );
+        await Promise.all([
+          AsyncStorage.setItem(KEYS.USER, JSON.stringify(updated)),
+          AsyncStorage.setItem(KEYS.ACCOUNTS, JSON.stringify(updatedAccounts)),
+          updateAccount(state.user.id, { userProfile: updated }),
+        ]);
+        setAccounts(updatedAccounts);
+      } else {
+        await Promise.all([
+          AsyncStorage.setItem(KEYS.USER, JSON.stringify(updated)),
+          updateUserProfile(state.user.id, updates),
+        ]);
+      }
     },
     [accounts, state],
   );
@@ -233,9 +315,39 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
     async (identity: string, password: string): Promise<boolean> => {
       const normalized = identity.trim();
       if (!normalized || !password.trim()) return false;
-      const exists = accounts.some((account) => account.identity === normalized);
+      const exists =
+        accounts.some((account) => account.identity === normalized) ||
+        Boolean(await getAccountByIdentity(normalized));
       if (exists) return false;
 
+      const isEmail = normalized.includes("@");
+      if (isEmail) {
+        const authResult = await registerWithEmail(normalized, password);
+        if (!authResult.success) return false;
+
+        const firebaseUser = getCurrentUser();
+        if (!firebaseUser) return false;
+
+        const nextUser: UserProfile = {
+          id: firebaseUser.uid,
+          nama: "",
+          nomorWA: "",
+          asalDaerah: "",
+          isProfileComplete: false,
+          createdAt: new Date().toISOString(),
+        };
+        const nextState: AuthState = {
+          isLoggedIn: true,
+          isProfileComplete: false,
+          phoneNumber: normalized,
+          user: nextUser,
+        };
+        setState(nextState);
+        await persist(nextState, nextUser);
+        return true;
+      }
+
+      const accountId = `account_${Date.now()}`;
       const nextAccount: StoredAccount = {
         identity: normalized,
         password,
@@ -246,7 +358,7 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
         isLoggedIn: true,
         isProfileComplete: false,
         phoneNumber: normalized,
-        user: null,
+        user: { id: accountId, nama: "", nomorWA: "", asalDaerah: "", isProfileComplete: false, createdAt: new Date().toISOString() },
       };
       setState(nextState);
 
@@ -260,11 +372,17 @@ export function UserStoreProvider({ children }: { children: React.ReactNode }) {
             phoneNumber: normalized,
           }),
         ),
+        saveAccount(accountId, {
+          identity: normalized,
+          password,
+          type: "phone",
+          userProfile: null,
+        }),
       ]);
       setAccounts(nextAccounts);
       return true;
     },
-    [accounts],
+    [accounts, persist],
   );
 
   const loginAsAdmin = useCallback(

@@ -1,4 +1,3 @@
-import { BERITA_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
     BorderRadius,
@@ -7,12 +6,15 @@ import {
     Typography,
 } from "@/constants/Typography";
 import { useUserStore } from "@/store/useUserStore";
+import type { BeritaItem } from "@/types";
+import { fetchBeritaById, fetchBeritaData } from "@/utils/firestoreQueries";
 import { formatTanggal } from "@/utils/formatCurrency";
 import { openWhatsApp } from "@/utils/whatsapp";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
-import React from "react";
+import { useEffect, useState } from "react";
 import {
+    ActivityIndicator,
     Image,
     ScrollView,
     Share,
@@ -35,8 +37,40 @@ export default function DetailBeritaScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { state } = useUserStore();
   const user = state.user;
-  const berita = BERITA_DATA.find((b) => b.id === id);
-  const katColor = KATEGORI_COLOR[berita?.kategori ?? "info"];
+  const [berita, setBerita] = useState<BeritaItem | null>(null);
+  const [related, setRelated] = useState<BeritaItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadBerita = async () => {
+      if (!id) {
+        setLoading(false);
+        return;
+      }
+      const article = await fetchBeritaById(id);
+      const list = await fetchBeritaData();
+      if (mounted) {
+        setBerita(article);
+        setRelated(
+          list.filter((b) => b.id !== id && b.isPublished).slice(0, 2),
+        );
+        setLoading(false);
+      }
+    };
+    loadBerita();
+    return () => {
+      mounted = false;
+    };
+  }, [id]);
+
+  if (loading) {
+    return (
+      <View style={styles.notFound}>
+        <ActivityIndicator size="large" color={Colors.light.primary} />
+      </View>
+    );
+  }
 
   if (!berita) {
     return (
@@ -60,6 +94,8 @@ export default function DetailBeritaScreen() {
       nomorWA: user.nomorWA,
     });
   };
+
+  const katColor = KATEGORI_COLOR[berita.kategori] ?? Colors.light.primary;
 
   // Render konten markdown sederhana (bold & paragraf)
   const renderKonten = (text: string) => {
@@ -89,11 +125,6 @@ export default function DetailBeritaScreen() {
       );
     });
   };
-
-  // Artikel terkait
-  const related = BERITA_DATA.filter(
-    (b) => b.id !== berita.id && b.isPublished,
-  ).slice(0, 2);
 
   return (
     <View style={styles.root}>
@@ -223,7 +254,7 @@ const styles = StyleSheet.create({
   heroWrap: { height: 240, position: "relative" },
   heroImg: { width: "100%", height: "100%" },
   heroOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.35)",
   },
   heroNav: {

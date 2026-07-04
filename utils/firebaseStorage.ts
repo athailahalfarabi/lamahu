@@ -7,16 +7,30 @@ import {
     getDownloadURL,
     listAll,
     ref,
-    uploadBytes,
+    uploadBytes
 } from "firebase/storage";
-import { storage } from "./firebase";
+import { auth, storage, storageBucket } from "./firebase";
 
-/**
- * Convert Base64/URI to Blob
- */
 async function uriToBlob(uri: string): Promise<Blob> {
-  const response = await fetch(uri);
-  return response.blob();
+  return new Promise((resolve, reject) => {
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.onerror = () => reject(new Error("Network request failed"));
+      xhr.onload = () => {
+        const { response } = xhr;
+        if (response) resolve(response as Blob);
+        else reject(new Error("Empty response while converting URI to Blob"));
+      };
+      xhr.responseType = "blob";
+      xhr.open("GET", uri, true);
+      xhr.send(null);
+    } catch (err) {
+      fetch(uri)
+        .then((r) => r.blob())
+        .then((b) => resolve(b))
+        .catch((e) => reject(e));
+    }
+  });
 }
 
 /**
@@ -27,18 +41,50 @@ export async function uploadFile(
   uri: string,
   path: string
 ): Promise<{ success: boolean; url?: string; error?: string }> {
+  const fileRef = ref(storage, path);
+
+  // Helper: guess content type from path
+  const guessContentType = (p: string, fallback = "image/jpeg") => {
+    const ext = p.split(".").pop()?.toLowerCase();
+    if (!ext) return fallback;
+    if (ext === "png") return "image/png";
+    if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+    if (ext === "webp") return "image/webp";
+    if (ext === "gif") return "image/gif";
+    return fallback;
+  };
+
   try {
-    const blob = await uriToBlob(uri);
-    const fileRef = ref(storage, path);
-    
-    await uploadBytes(fileRef, blob);
-    const downloadUrl = await getDownloadURL(fileRef);
-    
-    console.log("✅ File uploaded:", path);
-    return { success: true, url: downloadUrl };
+    // Strategy 1: Blob (XMLHttpRequest) — preferred
+    try {
+      const blob = await uriToBlob(uri);
+      const contentType = (blob as any)?.type || guessContentType(path);
+      await uploadBytes(fileRef, blob as any, { contentType } as any);
+      const downloadUrl = await getDownloadURL(fileRef);
+      console.log("✅ File uploaded (blob):", path);
+      return { success: true, url: downloadUrl };
+    } catch (errBlob) {
+      console.warn("uploadFile: blob upload failed, trying arrayBuffer fallback", errBlob);
+    }
+
+    // Strategy 2: fetch -> arrayBuffer -> Uint8Array
+    try {
+      const resp = await fetch(uri);
+      const arrayBuffer = await resp.arrayBuffer();
+      const uint8 = new Uint8Array(arrayBuffer);
+      const contentType = resp.headers?.get?.("content-type") || guessContentType(path);
+      await uploadBytes(fileRef, uint8, { contentType } as any);
+      const downloadUrl = await getDownloadURL(fileRef);
+      console.log("✅ File uploaded (arrayBuffer):", path);
+      return { success: true, url: downloadUrl };
+    } catch (errAB) {
+      console.warn("uploadFile: arrayBuffer upload failed, will return error", errAB);
+      throw errAB;
+    }
   } catch (error) {
-    const errorMessage = (error as Error).message;
-    console.error("❌ Upload error:", errorMessage);
+    const err = error as any;
+    const errorMessage = err?.message || JSON.stringify(err);
+    console.error("❌ Upload error (full):", err);
     return { success: false, error: errorMessage };
   }
 }
@@ -46,6 +92,68 @@ export async function uploadFile(
 /**
  * Upload Image untuk Galeri
  */
+async function base64ToArrayBuffer(base64: string): Promise<ArrayBuffer> {
+  const response = await fetch(`data:application/octet-stream;base64,${base64}`);
+  return await response.arrayBuffer();
+}
+
+async function uploadToStorageRest(
+  data: ArrayBuffer,
+  path: string,
+  contentType: string
+): Promise<{ success: boolean; url?: string; error?: string }> {
+  if (!storageBucket) {
+    return { success: false, error: "Storage bucket is not configured." };
+  }
+
+  const uploadUrl = `https://firebasestorage.googleapis.com/v0/b/${storageBucket}/o?uploadType=media&name=${encodeURIComponent(
+    path
+  )}`;
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : null;
+
+  const headers: Record<string, string> = {
+    "Content-Type": contentType,
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const response = await fetch(uploadUrl, {
+    method: "POST",
+    headers,
+    body: data,
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    return {
+      success: false,
+      error: `REST upload failed ${response.status}: ${text}`,
+    };
+  }
+
+  const downloadUrl = `https://firebasestorage.googleapis.com/v0/b/${storageBucket}/o/${encodeURIComponent(
+    path
+  )}?alt=media`;
+  return { success: true, url: downloadUrl };
+}
+
+export async function uploadBase64File(
+  base64: string,
+  path: string,
+  contentType = "image/jpeg"
+): Promise<{ success: boolean; url?: string; error?: string }> {
+  try {
+    const data = await base64ToArrayBuffer(base64);
+    return await uploadToStorageRest(data, path, contentType);
+  } catch (error) {
+    const err = error as any;
+    const errorMessage = err?.message || JSON.stringify(err);
+    console.error("❌ Base64 upload error (full):", err);
+    return { success: false, error: errorMessage };
+  }
+}
+
 export async function uploadGaleriImage(
   uri: string,
   imageName: string

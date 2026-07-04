@@ -7,8 +7,10 @@ import {
     Typography,
 } from "@/constants/Typography";
 import { useUserStore } from "@/store/useUserStore";
+import { fetchBeritaData, fetchGaleriData, fetchPaketData } from "@/utils/firestoreQueries";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { useEffect, useState } from "react";
 import {
     Alert,
     Platform,
@@ -20,33 +22,6 @@ import {
     View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-
-const STATS = [
-  {
-    label: "Total Paket",
-    value: String(PAKET_DATA.length),
-    icon: "grid",
-    color: Colors.light.primary,
-  },
-  {
-    label: "Total Galeri",
-    value: String(GALERI_DATA.length),
-    icon: "images",
-    color: "#8B5CF6",
-  },
-  {
-    label: "Total Berita",
-    value: String(BERITA_DATA.length),
-    icon: "newspaper",
-    color: "#F59E0B",
-  },
-  {
-    label: "Total Kuota",
-    value: String(PAKET_DATA.reduce((a, b) => a + b.kuota, 0)),
-    icon: "people",
-    color: "#10B981",
-  },
-];
 
 const MENU_ITEMS = [
   {
@@ -71,6 +46,46 @@ const MENU_ITEMS = [
 
 export default function AdminDashboard() {
   const { state, logout } = useUserStore();
+
+  const [stats, setStats] = useState({
+    paket: PAKET_DATA.length,
+    galeri: GALERI_DATA.length,
+    berita: BERITA_DATA.length,
+    kuota: PAKET_DATA.reduce((a, b) => a + (b.kuota || 0), 0),
+  });
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      try {
+        const [pakets, beritas, galeris] = await Promise.all([
+          fetchPaketData(),
+          fetchBeritaData(),
+          fetchGaleriData(),
+        ]);
+        if (!mounted) return;
+        setStats({
+          paket: pakets.length,
+          galeri: galeris.length,
+          berita: beritas.length,
+          kuota: pakets.reduce((a: any, b: any) => a + (b.kuota || 0), 0),
+        });
+      } catch (e) {
+        // ignore, keep defaults
+      }
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const STATS = [
+    { label: "Total Paket", value: String(stats.paket), icon: "grid", color: Colors.light.primary },
+    { label: "Total Galeri", value: String(stats.galeri), icon: "images", color: "#8B5CF6" },
+    { label: "Total Berita", value: String(stats.berita), icon: "newspaper", color: "#F59E0B" },
+    { label: "Total Kuota", value: String(stats.kuota), icon: "people", color: "#10B981" },
+  ];
 
   const handleLogout = () => {
     const confirmLogout = async () => {

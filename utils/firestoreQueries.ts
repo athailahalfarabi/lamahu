@@ -2,7 +2,7 @@
 // utils/firestoreQueries.ts — Firestore Helper Functions
 // ═══════════════════════════════════════════════════════
 
-import type { UserProfile } from "@/types";
+import type { BeritaItem, GaleriItem, PaketUmroh, UserProfile } from "@/types";
 import {
     collection,
     deleteDoc,
@@ -13,9 +13,63 @@ import {
     query,
     setDoc,
     updateDoc,
-    where
+    where,
 } from "firebase/firestore";
 import { db } from "./firebase";
+
+export interface AccountData {
+  id: string;
+  identity: string;
+  password: string;
+  type: "email" | "phone";
+  userProfile: UserProfile | null;
+}
+
+export async function getAccountByIdentity(
+  identity: string,
+): Promise<AccountData | null> {
+  try {
+    const accountsRef = collection(db, "accounts");
+    const q = query(accountsRef, where("identity", "==", identity));
+    const snapshot = await getDocs(q);
+    if (snapshot.empty) return null;
+    const docSnap = snapshot.docs[0];
+    return { ...docSnap.data(), id: docSnap.id } as AccountData;
+  } catch (error) {
+    console.error("❌ Error getting account by identity:", error);
+    return null;
+  }
+}
+
+export async function saveAccount(
+  accountId: string,
+  data: Omit<AccountData, "id">,
+): Promise<boolean> {
+  try {
+    const accountRef = doc(db, "accounts", accountId);
+    await setDoc(accountRef, data);
+    console.log("✅ Account saved:", accountId);
+    return true;
+  } catch (error) {
+    console.error("❌ Error saving account:", error);
+    return false;
+  }
+}
+
+export async function updateAccount(
+  accountId: string,
+  updates: Partial<Omit<AccountData, "id">>,
+): Promise<boolean> {
+  try {
+    const accountRef = doc(db, "accounts", accountId);
+    await updateDoc(accountRef, updates);
+    console.log("✅ Account updated:", accountId);
+    return true;
+  } catch (error) {
+    console.error("❌ Error updating account:", error);
+    return false;
+  }
+}
 
 // ── USERS ────────────────────────────────────────────────
 export async function getUserProfile(userId: string): Promise<UserProfile | null> {
@@ -60,16 +114,7 @@ export async function updateUserProfile(
 }
 
 // ── PAKET (Packages) ─────────────────────────────────────
-export interface PaketData {
-  id: string;
-  nama: string;
-  harga: number;
-  kuota: number;
-  deskripsi?: string;
-  durasi?: string;
-  imageUrl?: string;
-  [key: string]: any;
-}
+export type PaketData = PaketUmroh;
 
 export async function fetchPaketData(): Promise<PaketData[]> {
   try {
@@ -134,31 +179,30 @@ export async function deletePaket(paketId: string): Promise<boolean> {
 }
 
 // ── BERITA (News) ───────────────────────────────────────
-export interface BeritaData {
-  id: string;
-  judul: string;
-  ringkasan: string;
-  konten: string;
-  tanggal: string;
-  penulis?: string;
-  imageUrl?: string;
-  kategori?: "berita" | "tips" | "video" | "info";
-  isPublished?: boolean;
-  [key: string]: any;
-}
+export type BeritaData = BeritaItem;
 
 export async function fetchBeritaData(): Promise<BeritaData[]> {
   try {
     const beritaRef = collection(db, "berita");
-    const q = query(
-      beritaRef,
-      where("isPublished", "==", true),
-      orderBy("tanggal", "desc")
-    );
+    const q = query(beritaRef, orderBy("tanggal", "desc"));
+    const snapshot = await getDocs(q);
+    return snapshot.docs
+      .map((d) => ({ ...d.data(), id: d.id } as BeritaData))
+      .filter((item) => item.isPublished);
+  } catch (error) {
+    console.error("❌ Error fetching berita:", error);
+    return [];
+  }
+}
+
+export async function fetchAllBeritaData(): Promise<BeritaData[]> {
+  try {
+    const beritaRef = collection(db, "berita");
+    const q = query(beritaRef, orderBy("tanggal", "desc"));
     const snapshot = await getDocs(q);
     return snapshot.docs.map((d) => ({ ...d.data(), id: d.id } as BeritaData));
   } catch (error) {
-    console.error("❌ Error fetching berita:", error);
+    console.error("❌ Error fetching all berita:", error);
     return [];
   }
 }
@@ -214,20 +258,32 @@ export async function deleteBerita(beritaId: string): Promise<boolean> {
 }
 
 // ── GALERI (Gallery) ────────────────────────────────────
-export interface GaleriData {
-  id: string;
-  imageUrl: string;
-  caption?: string;
-  tanggal?: string;
-  [key: string]: any;
-}
+export type GaleriData = GaleriItem;
 
 export async function fetchGaleriData(): Promise<GaleriData[]> {
   try {
     const galeriRef = collection(db, "galeri");
-    const q = query(galeriRef, orderBy("tanggal", "desc"));
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map((d) => ({ ...d.data(), id: d.id } as GaleriData));
+    const snapshot = await getDocs(galeriRef);
+    const items = snapshot.docs.map((d) => {
+      const raw = d.data() as Record<string, any>;
+      const kategori = String(raw.kategori ?? "").toLowerCase().trim();
+      const tanggalRaw = raw.tanggal;
+      const tanggal =
+        tanggalRaw && typeof (tanggalRaw as any).toDate === "function"
+          ? (tanggalRaw as any).toDate().toISOString().split("T")[0]
+          : String(tanggalRaw ?? "");
+      return {
+        ...raw,
+        id: d.id,
+        kategori,
+        tanggal,
+      } as GaleriData;
+    });
+    return items.sort((a, b) => {
+      const dateA = new Date(a.tanggal).getTime() || 0;
+      const dateB = new Date(b.tanggal).getTime() || 0;
+      return dateB - dateA;
+    });
   } catch (error) {
     console.error("❌ Error fetching galeri:", error);
     return [];
@@ -242,6 +298,21 @@ export async function addGaleri(galeriId: string, data: GaleriData): Promise<boo
     return true;
   } catch (error) {
     console.error("❌ Error adding galeri:", error);
+    return false;
+  }
+}
+
+export async function updateGaleri(
+  galeriId: string,
+  updates: Partial<GaleriData>
+): Promise<boolean> {
+  try {
+    const galeriRef = doc(db, "galeri", galeriId);
+    await updateDoc(galeriRef, updates);
+    console.log("✅ Galeri updated:", galeriId);
+    return true;
+  } catch (error) {
+    console.error("❌ Error updating galeri:", error);
     return false;
   }
 }

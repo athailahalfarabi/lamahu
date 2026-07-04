@@ -1,25 +1,25 @@
-import { PAKET_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
-  BorderRadius,
-  Shadow,
-  Spacing,
-  Typography,
+    BorderRadius,
+    Shadow,
+    Spacing,
+    Typography,
 } from "@/constants/Typography";
 import type { PaketUmroh } from "@/types";
+import { fetchPaketData } from "@/utils/firestoreQueries";
 import { formatRupiah } from "@/utils/formatCurrency";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Image,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
+    Image,
+    ScrollView,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -34,14 +34,31 @@ const FILTERS = [
 export default function PaketScreen() {
   const [search, setSearch] = useState("");
   const [activeFilter, setActiveFilter] = useState("semua");
+  const [pakets, setPakets] = useState<PaketUmroh[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      const data = await fetchPaketData();
+      if (mounted) {
+        setPakets(data);
+        setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const filtered = useMemo(() => {
-    return PAKET_DATA.filter((p) => {
+    return pakets.filter((p) => {
       const matchFilter = activeFilter === "semua" || p.jenis === activeFilter;
       const matchSearch = p.nama.toLowerCase().includes(search.toLowerCase());
       return matchFilter && matchSearch && p.isActive;
     });
-  }, [search, activeFilter]);
+  }, [pakets, search, activeFilter]);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>

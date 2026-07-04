@@ -1,4 +1,3 @@
-import { BERITA_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
     BorderRadius,
@@ -7,11 +6,13 @@ import {
     Typography,
 } from "@/constants/Typography";
 import type { BeritaItem } from "@/types";
+import { fetchBeritaData } from "@/utils/firestoreQueries";
 import { formatTanggal } from "@/utils/formatCurrency";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+    ActivityIndicator,
     Dimensions,
     Image,
     ScrollView,
@@ -49,14 +50,33 @@ const FILTERS = [
 
 export default function BeritaScreen() {
   const [activeFilter, setActiveFilter] = useState("semua");
+  const [beritas, setBeritas] = useState<BeritaItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const featured = BERITA_DATA[0];
-  const filtered = BERITA_DATA.filter(
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      const data = await fetchBeritaData();
+      if (mounted) {
+        setBeritas(data);
+        setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const featured = beritas[0] ?? null;
+  const filtered = beritas.filter(
     (b) =>
       (activeFilter === "semua" || b.kategori === activeFilter) &&
       b.isPublished,
   );
-  const listItems = filtered.filter((b) => b.id !== featured.id);
+  const listItems = featured
+    ? filtered.filter((b) => b.id !== featured.id)
+    : filtered;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -75,16 +95,19 @@ export default function BeritaScreen() {
         contentContainerStyle={styles.scroll}
       >
         {/* ── Featured Article ── */}
-        {activeFilter === "semua" && (
+        {loading && (
+          <View style={styles.loading}>
+            <ActivityIndicator size="large" color={Colors.light.primary} />
+          </View>
+        )}
+
+        {!loading && activeFilter === "semua" && featured && (
           <TouchableOpacity
             style={styles.featured}
             onPress={() => router.push(`/berita/${featured.id}` as any)}
             activeOpacity={0.88}
           >
-            <Image
-              source={{ uri: featured.imageUrl }}
-              style={styles.featuredImg}
-            />
+            <Image source={{ uri: featured.imageUrl }} style={styles.featuredImg} />
             <View style={styles.featuredOverlay} />
             <View style={styles.featuredContent}>
               <KategoriBadge kategori={featured.kategori} />
@@ -147,7 +170,7 @@ export default function BeritaScreen() {
           ))}
         </View>
 
-        {filtered.length === 0 && (
+        {!loading && filtered.length === 0 && (
           <View style={styles.empty}>
             <Ionicons
               name="newspaper-outline"
@@ -214,6 +237,7 @@ function BeritaCard({ item }: { item: BeritaItem }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Colors.light.white },
   scroll: { paddingBottom: 32 },
+  loading: { padding: 24, alignItems: "center" },
 
   header: {
     paddingHorizontal: Spacing.md,
@@ -248,7 +272,7 @@ const styles = StyleSheet.create({
   },
   featuredImg: { width: "100%", height: "100%", position: "absolute" },
   featuredOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.34)",
   },
   featuredContent: {

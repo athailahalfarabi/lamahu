@@ -1,6 +1,5 @@
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
-import { PAKET_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
     BorderRadius,
@@ -9,11 +8,18 @@ import {
     Typography,
 } from "@/constants/Typography";
 import type { PaketUmroh } from "@/types";
+import {
+    addPaket as addPaketFirestore,
+    deletePaket as deletePaketFirestore,
+    fetchPaketData,
+    updatePaket as updatePaketFirestore,
+} from "@/utils/firestoreQueries";
 import { formatRupiah } from "@/utils/formatCurrency";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+    ActivityIndicator,
     Alert,
     Image,
     Modal,
@@ -27,23 +33,6 @@ import {
     View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-
-// State paket dikelola local (di production: gunakan API / Supabase)
-const usePaketStore = () => {
-  const [pakets, setPakets] = useState<PaketUmroh[]>(PAKET_DATA);
-
-  const addPaket = (p: PaketUmroh) => setPakets((prev) => [p, ...prev]);
-  const updatePaket = (p: PaketUmroh) =>
-    setPakets((prev) => prev.map((x) => (x.id === p.id ? p : x)));
-  const deletePaket = (id: string) =>
-    setPakets((prev) => prev.filter((x) => x.id !== id));
-  const toggleActive = (id: string) =>
-    setPakets((prev) =>
-      prev.map((x) => (x.id === id ? { ...x, isActive: !x.isActive } : x)),
-    );
-
-  return { pakets, addPaket, updatePaket, deletePaket, toggleActive };
-};
 
 // ── Form defaults ──
 const emptyForm = (): Partial<PaketUmroh> => ({
@@ -67,11 +56,11 @@ const emptyForm = (): Partial<PaketUmroh> => ({
 });
 
 export default function KelolapaketScreen() {
-  const { pakets, addPaket, updatePaket, deletePaket, toggleActive } =
-    usePaketStore();
+  const [pakets, setPakets] = useState<PaketUmroh[]>([]);
   const [modalMode, setModalMode] = useState<"add" | "edit" | null>(null);
   const [form, setForm] = useState<Partial<PaketUmroh>>(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const openAdd = () => {
     setForm(emptyForm());
@@ -85,7 +74,18 @@ export default function KelolapaketScreen() {
   const handleDelete = (p: PaketUmroh) => {
     Alert.alert("Hapus Paket", `Yakin hapus "${p.nama}"?`, [
       { text: "Batal", style: "cancel" },
-      { text: "Hapus", style: "destructive", onPress: () => deletePaket(p.id) },
+      {
+        text: "Hapus",
+        style: "destructive",
+        onPress: async () => {
+          const success = await deletePaketFirestore(p.id);
+          if (success) {
+            setPakets((prev) => prev.filter((item) => item.id !== p.id));
+          } else {
+            Alert.alert("Gagal", "Tidak dapat menghapus paket. Coba lagi.");
+          }
+        },
+      },
     ]);
   };
 
@@ -99,19 +99,70 @@ export default function KelolapaketScreen() {
       return;
     }
     setSaving(true);
-    await new Promise((r) => setTimeout(r, 600)); // Simulasi API call
     if (modalMode === "add") {
-      addPaket({
+      const newItem: PaketUmroh = {
         ...emptyForm(),
         ...form,
         id: `pkt-${Date.now()}`,
-      } as PaketUmroh);
+      } as PaketUmroh;
+      const success = await addPaketFirestore(newItem.id, newItem as any);
+      if (success) {
+        setPakets((prev) => [newItem, ...prev]);
+      } else {
+        Alert.alert("Gagal", "Tidak dapat menambahkan paket. Coba lagi.");
+        setSaving(false);
+        return;
+      }
     } else {
-      updatePaket(form as PaketUmroh);
+      const updateData = form as PaketUmroh;
+      if (!updateData.id) {
+        Alert.alert("Gagal", "Paket tidak valid.");
+        setSaving(false);
+        return;
+      }
+      const success = await updatePaketFirestore(updateData.id, updateData as any);
+      if (success) {
+        setPakets((prev) =>
+          prev.map((item) => (item.id === updateData.id ? updateData : item)),
+        );
+      } else {
+        Alert.alert("Gagal", "Tidak dapat memperbarui paket. Coba lagi.");
+        setSaving(false);
+        return;
+      }
     }
     setSaving(false);
     setModalMode(null);
   };
+
+  const toggleActive = async (paketId: string, currentValue: boolean) => {
+    const success = await updatePaketFirestore(paketId, {
+      isActive: !currentValue,
+    });
+    if (success) {
+      setPakets((prev) =>
+        prev.map((item) =>
+          item.id === paketId ? { ...item, isActive: !currentValue } : item,
+        ),
+      );
+    } else {
+      Alert.alert("Gagal", "Tidak dapat mengubah status paket. Coba lagi.");
+    }
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      const data = await fetchPaketData();
+      if (!mounted) return;
+      setPakets(data as PaketUmroh[]);
+      setLoading(false);
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const setF = (key: keyof PaketUmroh) => (val: any) =>
     setForm((f) => ({ ...f, [key]: val }));
@@ -132,7 +183,13 @@ export default function KelolapaketScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.list}>
-        <Text style={styles.countText}>{pakets.length} paket terdaftar</Text>
+        {loading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator size="large" color={Colors.light.primary} />
+          </View>
+        ) : (
+          <Text style={styles.countText}>{pakets.length} paket terdaftar</Text>
+        )}
         {pakets.map((p) => (
           <View key={p.id} style={styles.card}>
             <Image source={{ uri: p.imageUrl }} style={styles.cardImg} />
@@ -189,7 +246,7 @@ export default function KelolapaketScreen() {
                   </Text>
                   <Switch
                     value={p.isActive}
-                    onValueChange={() => toggleActive(p.id)}
+                    onValueChange={() => toggleActive(p.id, p.isActive)}
                     trackColor={{
                       false: Colors.light.borderLight,
                       true: Colors.light.primaryLight,
@@ -371,6 +428,10 @@ const styles = StyleSheet.create({
     color: Colors.light.textMuted,
     fontFamily: Typography.fontFamily.regular,
     marginBottom: 4,
+  },
+  loading: {
+    padding: 22,
+    alignItems: "center",
   },
 
   card: {

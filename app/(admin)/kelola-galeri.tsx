@@ -1,23 +1,23 @@
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
-import { GALERI_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import { BorderRadius, Spacing, Typography } from "@/constants/Typography";
 import type { GaleriItem } from "@/types";
+import { addGaleri, deleteGaleri, fetchGaleriData, updateGaleri } from "@/utils/firestoreQueries";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-    Alert,
-    Dimensions,
-    FlatList,
-    Image,
-    Modal,
-    StatusBar,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  Alert,
+  Dimensions,
+  FlatList,
+  Image,
+  Modal,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -35,10 +35,26 @@ const emptyForm = (): Partial<GaleriItem> => ({
 });
 
 export default function KelolaGaleriScreen() {
-  const [items, setItems] = useState<GaleriItem[]>(GALERI_DATA);
+  const [items, setItems] = useState<GaleriItem[]>([]);
   const [modalMode, setModalMode] = useState<"add" | "edit" | null>(null);
   const [form, setForm] = useState<Partial<GaleriItem>>(emptyForm());
   const [saving, setSaving] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      const data = await fetchGaleriData();
+      if (!mounted) return;
+      setItems(data as GaleriItem[]);
+      setLoading(false);
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const openAdd = () => {
     setForm(emptyForm());
@@ -55,26 +71,43 @@ export default function KelolaGaleriScreen() {
       {
         text: "Hapus",
         style: "destructive",
-        onPress: () => setItems((prev) => prev.filter((x) => x.id !== g.id)),
+        onPress: async () => {
+          const success = await deleteGaleri(g.id);
+          if (success) setItems((prev) => prev.filter((x) => x.id !== g.id));
+          else Alert.alert("Gagal", "Tidak dapat menghapus foto. Coba lagi.");
+        },
       },
     ]);
 
   const handleSave = async () => {
     if (!form.judul?.trim() || !form.imageUrl?.trim()) {
-      Alert.alert("Error", "Judul dan URL gambar wajib diisi");
+      Alert.alert("Error", "Judul dan gambar wajib diisi");
       return;
     }
     setSaving(true);
-    await new Promise((r) => setTimeout(r, 500));
     if (modalMode === "add") {
-      setItems((prev) => [
-        { ...emptyForm(), ...form, id: `g-${Date.now()}` } as GaleriItem,
-        ...prev,
-      ]);
+      const newItem: GaleriItem = { ...emptyForm(), ...form, id: `g-${Date.now()}` } as GaleriItem;
+      const success = await addGaleri(newItem.id, newItem as any);
+      if (success) setItems((prev) => [newItem, ...prev]);
+      else {
+        Alert.alert("Gagal", "Tidak dapat menyimpan foto. Coba lagi.");
+        setSaving(false);
+        return;
+      }
     } else {
-      setItems((prev) =>
-        prev.map((x) => (x.id === form.id ? (form as GaleriItem) : x)),
-      );
+      const updateData = form as GaleriItem;
+      if (!updateData.id) {
+        Alert.alert("Gagal", "Item tidak valid.");
+        setSaving(false);
+        return;
+      }
+      const success = await updateGaleri(updateData.id, updateData as any);
+      if (success) setItems((prev) => prev.map((x) => (x.id === updateData.id ? updateData : x)));
+      else {
+        Alert.alert("Gagal", "Tidak dapat memperbarui foto. Coba lagi.");
+        setSaving(false);
+        return;
+      }
     }
     setSaving(false);
     setModalMode(null);
@@ -154,14 +187,25 @@ export default function KelolaGaleriScreen() {
               required
               placeholder="Contoh: Tawaf di Masjidil Haram"
             />
-            <Input
-              label="URL Gambar"
-              value={form.imageUrl ?? ""}
-              onChangeText={setF("imageUrl")}
-              icon="link-outline"
-              required
-              placeholder="https://..."
-            />
+            <View style={{ marginTop: 8 }}>
+              <Input
+                label="URL Gambar"
+                value={form.imageUrl ?? ""}
+                onChangeText={setF("imageUrl")}
+                icon="image-outline"
+                placeholder="https://..."
+              />
+              {form.imageUrl ? (
+                <Image
+                  source={{ uri: form.imageUrl }}
+                  style={{ width: "100%", height: 160, borderRadius: 8, marginBottom: 8 }}
+                />
+              ) : (
+                <View style={{ width: "100%", height: 160, borderRadius: 8, backgroundColor: Colors.light.backgroundMuted, marginBottom: 8, alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="image-outline" size={40} color={Colors.light.textMuted} />
+                </View>
+              )}
+            </View>
             <Input
               label="Deskripsi (opsional)"
               value={form.deskripsi ?? ""}

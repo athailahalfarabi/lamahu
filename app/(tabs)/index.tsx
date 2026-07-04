@@ -1,26 +1,29 @@
-import { BERITA_DATA, PAKET_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
-  BorderRadius,
-  Shadow,
-  Spacing,
-  Typography,
+    BorderRadius,
+    Shadow,
+    Spacing,
+    Typography,
 } from "@/constants/Typography";
 import { useUserStore } from "@/store/useUserStore";
+import type { BeritaItem, PaketUmroh } from "@/types";
+import { fetchBeritaData, fetchPaketData } from "@/utils/firestoreQueries";
 import { formatRupiah } from "@/utils/formatCurrency";
 import { openWhatsApp } from "@/utils/whatsapp";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { useEffect, useState } from "react";
 import {
-  Dimensions,
-  Image,
-  ImageBackground,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    ActivityIndicator,
+    Dimensions,
+    Image,
+    ImageBackground,
+    ScrollView,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -54,6 +57,9 @@ const QUICK_MENU = [
 ];
 
 export default function BerandaScreen() {
+  const [pakets, setPakets] = useState<PaketUmroh[]>([]);
+  const [beritas, setBeritas] = useState<BeritaItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const { state } = useUserStore();
   const user = state.user;
 
@@ -65,6 +71,24 @@ export default function BerandaScreen() {
       nomorWA: user.nomorWA,
     });
   };
+
+  useEffect(() => {
+    let mounted = true;
+    const loadData = async () => {
+      const [paketData, beritaData] = await Promise.all([
+        fetchPaketData(),
+        fetchBeritaData(),
+      ]);
+      if (!mounted) return;
+      setPakets(paketData as PaketUmroh[]);
+      setBeritas(beritaData as BeritaItem[]);
+      setLoading(false);
+    };
+    loadData();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -174,7 +198,7 @@ export default function BerandaScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.hList}
         >
-          {PAKET_DATA.slice(0, 3).map((p) => (
+          {pakets.slice(0, 3).map((p) => (
             <TouchableOpacity
               key={p.id}
               style={styles.paketCard}
@@ -216,7 +240,12 @@ export default function BerandaScreen() {
           </TouchableOpacity>
         </View>
 
-        {BERITA_DATA.slice(0, 2).map((b) => (
+        {loading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator size="large" color={Colors.light.primary} />
+          </View>
+        ) : (
+          beritas.slice(0, 2).map((b) => (
           <TouchableOpacity
             key={b.id}
             style={styles.beritaCard}
@@ -237,7 +266,8 @@ export default function BerandaScreen() {
               </Text>
             </View>
           </TouchableOpacity>
-        ))}
+          ))
+        )}
 
         {/* ══ 6. TOMBOL KONSULTASI WHATSAPP ══ */}
         <View style={styles.waSection}>
@@ -277,6 +307,7 @@ export default function BerandaScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Colors.light.background },
   content: { paddingBottom: 32, backgroundColor: Colors.light.backgroundSoft },
+  loading: { padding: 18, alignItems: "center" },
 
   // Header
   headerWrapper: { paddingBottom: 52, backgroundColor: Colors.light.primary },
@@ -289,7 +320,7 @@ const styles = StyleSheet.create({
   },
   heroImg: { opacity: 0.45 },
   heroOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(6,95,70,0.68)",
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,

@@ -1,6 +1,5 @@
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
-import { BERITA_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
     BorderRadius,
@@ -9,10 +8,11 @@ import {
     Typography,
 } from "@/constants/Typography";
 import type { BeritaItem } from "@/types";
+import { addBerita, deleteBerita, fetchAllBeritaData, updateBerita } from "@/utils/firestoreQueries";
 import { formatTanggal } from "@/utils/formatCurrency";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import {
     Alert,
     Image,
@@ -44,10 +44,25 @@ const emptyForm = (): Partial<BeritaItem> => ({
 });
 
 export default function KelolaBeritaScreen() {
-  const [items, setItems] = useState<BeritaItem[]>(BERITA_DATA);
+  const [items, setItems] = useState<BeritaItem[]>([]);
   const [modalMode, setModalMode] = useState<"add" | "edit" | null>(null);
   const [form, setForm] = useState<Partial<BeritaItem>>(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      const data = await fetchAllBeritaData();
+      if (!mounted) return;
+      setItems(data as BeritaItem[]);
+      setLoading(false);
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const openAdd = () => {
     setForm(emptyForm());
@@ -64,16 +79,19 @@ export default function KelolaBeritaScreen() {
       {
         text: "Hapus",
         style: "destructive",
-        onPress: () => setItems((prev) => prev.filter((x) => x.id !== b.id)),
+        onPress: async () => {
+          const success = await deleteBerita(b.id);
+          if (success) setItems((prev) => prev.filter((x) => x.id !== b.id));
+          else Alert.alert("Gagal", "Tidak dapat menghapus artikel. Coba lagi.");
+        },
       },
     ]);
 
-  const togglePublish = (id: string) =>
-    setItems((prev) =>
-      prev.map((x) =>
-        x.id === id ? { ...x, isPublished: !x.isPublished } : x,
-      ),
-    );
+  const togglePublish = async (id: string, current: boolean) => {
+    const success = await updateBerita(id, { isPublished: !current });
+    if (success) setItems((prev) => prev.map((x) => (x.id === id ? { ...x, isPublished: !current } : x)));
+    else Alert.alert("Gagal", "Tidak dapat mengubah status publikasi.");
+  };
 
   const handleSave = async () => {
     if (!form.judul?.trim()) {
@@ -85,16 +103,29 @@ export default function KelolaBeritaScreen() {
       return;
     }
     setSaving(true);
-    await new Promise((r) => setTimeout(r, 600));
     if (modalMode === "add") {
-      setItems((prev) => [
-        { ...emptyForm(), ...form, id: `b-${Date.now()}` } as BeritaItem,
-        ...prev,
-      ]);
+      const newItem: BeritaItem = { ...emptyForm(), ...form, id: `b-${Date.now()}` } as BeritaItem;
+      const success = await addBerita(newItem.id, newItem as any);
+      if (success) setItems((prev) => [newItem, ...prev]);
+      else {
+        Alert.alert("Gagal", "Tidak dapat menambahkan artikel. Coba lagi.");
+        setSaving(false);
+        return;
+      }
     } else {
-      setItems((prev) =>
-        prev.map((x) => (x.id === form.id ? (form as BeritaItem) : x)),
-      );
+      const updateData = form as BeritaItem;
+      if (!updateData.id) {
+        Alert.alert("Gagal", "Artikel tidak valid.");
+        setSaving(false);
+        return;
+      }
+      const success = await updateBerita(updateData.id, updateData as any);
+      if (success) setItems((prev) => prev.map((x) => (x.id === updateData.id ? updateData : x)));
+      else {
+        Alert.alert("Gagal", "Tidak dapat memperbarui artikel. Coba lagi.");
+        setSaving(false);
+        return;
+      }
     }
     setSaving(false);
     setModalMode(null);
@@ -185,7 +216,7 @@ export default function KelolaBeritaScreen() {
                   <Text style={styles.switchLabel}>Publish</Text>
                   <Switch
                     value={b.isPublished}
-                    onValueChange={() => togglePublish(b.id)}
+                    onValueChange={(val) => togglePublish(b.id, val)}
                     trackColor={{
                       false: Colors.light.borderLight,
                       true: Colors.light.primaryLight,

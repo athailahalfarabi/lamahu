@@ -1,27 +1,29 @@
-import { PAKET_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
-    BorderRadius,
-    Shadow,
-    Spacing,
-    Typography,
+  BorderRadius,
+  Shadow,
+  Spacing,
+  Typography,
 } from "@/constants/Typography";
 import { useUserStore } from "@/store/useUserStore";
+import type { PaketUmroh } from "@/types";
+import { fetchPaketById } from "@/utils/firestoreQueries";
 import { formatRupiah } from "@/utils/formatCurrency";
 import { openWhatsApp } from "@/utils/whatsapp";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-    Dimensions,
-    Image,
-    ScrollView,
-    Share,
-    StatusBar,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Dimensions,
+  Image,
+  ScrollView,
+  Share,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -32,8 +34,36 @@ export default function DetailPaketScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { state } = useUserStore();
   const user = state.user;
-  const paket = PAKET_DATA.find((p) => p.id === id);
+  const [paket, setPaket] = useState<PaketUmroh | null>(null);
+  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>("fasilitas");
+
+  useEffect(() => {
+    let mounted = true;
+    const loadPaket = async () => {
+      if (!id) {
+        setLoading(false);
+        return;
+      }
+      const data = await fetchPaketById(id);
+      if (mounted) {
+        setPaket(data);
+        setLoading(false);
+      }
+    };
+    loadPaket();
+    return () => {
+      mounted = false;
+    };
+  }, [id]);
+
+  if (loading) {
+    return (
+      <View style={styles.notFound}>
+        <ActivityIndicator size="large" color={Colors.light.primary} />
+      </View>
+    );
+  }
 
   if (!paket) {
     return (
@@ -272,7 +302,7 @@ export default function DetailPaketScreen() {
           {/* Fasilitas */}
           {activeTab === "fasilitas" && (
             <View style={styles.fasGrid}>
-              {paket.fasilitas.map((f, i) => (
+              {paket.fasilitas.map((f: string, i: number) => (
                 <View key={i} style={styles.fasItem}>
                   <Ionicons
                     name="checkmark-circle"
@@ -288,7 +318,7 @@ export default function DetailPaketScreen() {
           {/* Itinerary */}
           {activeTab === "itinerary" && (
             <View style={styles.itineraryList}>
-              {paket.itinerary.map((item, i) => (
+              {paket.itinerary.map((item: { hari: number; judul: string; deskripsi: string; lokasi?: string }, i: number) => (
                 <View key={item.hari} style={styles.itItem}>
                   <View style={styles.itLeft}>
                     <View style={styles.itDot} />
@@ -324,7 +354,7 @@ export default function DetailPaketScreen() {
           {activeTab === "syarat" && (
             <View>
               <Text style={styles.syaratGroup}>✅ Sudah Termasuk</Text>
-              {paket.fasilitas.map((f, i) => (
+              {paket.fasilitas.map((f: string, i: number) => (
                 <View key={i} style={styles.syaratItem}>
                   <Ionicons
                     name="checkmark-circle"
@@ -417,7 +447,7 @@ const styles = StyleSheet.create({
   heroWrap: { height: 260, position: "relative" },
   heroImg: { width: "100%", height: "100%" },
   heroOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.3)",
   },
   heroNav: {

@@ -1,25 +1,26 @@
-import { GALERI_DATA } from "@/constants/Data";
 import { Colors } from "@/constants/theme";
 import {
-  BorderRadius,
-  Shadow,
-  Spacing,
-  Typography,
+    BorderRadius,
+    Shadow,
+    Spacing,
+    Typography,
 } from "@/constants/Typography";
 import type { GaleriItem } from "@/types";
+import { fetchGaleriData } from "@/utils/firestoreQueries";
 import { Ionicons } from "@expo/vector-icons";
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Dimensions,
-  FlatList,
-  Image,
-  Modal,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    ActivityIndicator,
+    Dimensions,
+    FlatList,
+    Image,
+    Modal,
+    ScrollView,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -37,9 +38,27 @@ const KATEGORI_FILTER = [
 export default function GaleriScreen() {
   const [activeKat, setActiveKat] = useState("semua");
   const [selected, setSelected] = useState<GaleriItem | null>(null);
+  const [items, setItems] = useState<GaleriItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const filtered = GALERI_DATA.filter(
-    (g) => activeKat === "semua" || g.kategori === activeKat,
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      const data = await fetchGaleriData();
+      if (!mounted) return;
+      setItems(data as GaleriItem[]);
+      setLoading(false);
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const filtered = items.filter(
+    (g) =>
+      activeKat === "semua" ||
+      String(g.kategori ?? "").toLowerCase().trim() === activeKat,
   );
 
   return (
@@ -84,36 +103,41 @@ export default function GaleriScreen() {
       {/* Jumlah foto */}
       <Text style={styles.countText}>{filtered.length} foto ditemukan</Text>
 
-      {/* Grid foto */}
-      <FlatList
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        numColumns={3}
-        contentContainerStyle={styles.grid}
-        columnWrapperStyle={styles.gridRow}
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={styles.gridItem}
-            onPress={() => setSelected(item)}
-            activeOpacity={0.85}
-          >
-            <Image source={{ uri: item.imageUrl }} style={styles.gridImg} />
-            <View style={styles.gridOverlay}>
-              <Ionicons name="expand-outline" size={14} color="#FFF" />
+      {loading ? (
+        <View style={styles.loading}>
+          <ActivityIndicator size="large" color={Colors.light.primary} />
+        </View>
+      ) : (
+        <FlatList
+          data={filtered}
+          keyExtractor={(item) => item.id}
+          numColumns={3}
+          contentContainerStyle={styles.grid}
+          columnWrapperStyle={styles.gridRow}
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={styles.gridItem}
+              onPress={() => setSelected(item)}
+              activeOpacity={0.85}
+            >
+              <Image source={{ uri: item.imageUrl }} style={styles.gridImg} />
+              <View style={styles.gridOverlay}>
+                <Ionicons name="expand-outline" size={14} color="#FFF" />
+              </View>
+            </TouchableOpacity>
+          )}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Ionicons
+                name="images-outline"
+                size={52}
+                color={Colors.light.borderLight}
+              />
+              <Text style={styles.emptyText}>Belum ada foto di kategori ini</Text>
             </View>
-          </TouchableOpacity>
-        )}
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Ionicons
-              name="images-outline"
-              size={52}
-              color={Colors.light.borderLight}
-            />
-            <Text style={styles.emptyText}>Belum ada foto di kategori ini</Text>
-          </View>
-        }
-      />
+          }
+        />
+      )}
 
       {/* ── MODAL PREVIEW ── */}
       <Modal
@@ -265,6 +289,13 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamily.regular,
     paddingHorizontal: Spacing.md,
     marginBottom: 6,
+  },
+
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 40,
   },
 
   grid: { paddingHorizontal: Spacing.md, paddingBottom: 32 },
